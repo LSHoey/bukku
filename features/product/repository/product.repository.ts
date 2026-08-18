@@ -1,7 +1,7 @@
 import { db } from "@/database";
 import type { Product } from "../types/Product";
 
-// Products are never deleted — historical orders/transactions reference them
+// Products are never deleted — historical orders reference them
 // by id, so removing one would corrupt the audit trail. Retiring a product
 // is a status change (isActive: false), not a deletion.
 export class ProductRepository {

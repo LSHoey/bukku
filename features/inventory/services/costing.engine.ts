@@ -14,7 +14,7 @@ export interface MovementResult {
 
 type Movement = Pick<
   InventoryAdjustment,
-  "productId" | "direction" | "date" | "quantity" | "unitPrice"
+  "productId" | "direction" | "date" | "quantity" | "unitPrice" | "fixedUnitCost"
 >;
 
 export function applyMovement(
@@ -43,9 +43,17 @@ export function applyMovement(
     );
   }
 
-  const unitCost =
-    balance.quantity > 0 ? balance.totalCost / balance.quantity : 0;
-  const totalCost = movement.quantity * unitCost;
+  const rawUnitCost =
+    movement.fixedUnitCost ??
+    (balance.quantity > 0 ? balance.totalCost / balance.quantity : 0);
+  const rawTotalCost = movement.quantity * rawUnitCost;
+  // A fixed-cost reversal can ask for more than the pool actually holds —
+  // e.g. reversing an old cheap purchase after later, costlier stock has
+  // already been partly sold off at the blended average. Never let a
+  // removal push totalCost negative; cap it at what's actually left and
+  // recompute unitCost to stay consistent with that cap.
+  const totalCost = Math.min(rawTotalCost, balance.totalCost);
+  const unitCost = movement.quantity > 0 ? totalCost / movement.quantity : 0;
 
   return {
     balance: {

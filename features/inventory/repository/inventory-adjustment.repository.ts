@@ -22,8 +22,17 @@ export class InventoryAdjustmentRepository {
     return sortAdjustments(rows);
   }
 
-  async findByTransaction(transactionId: string): Promise<InventoryAdjustment[]> {
-    return db.inventoryAdjustments.where("transactionId").equals(transactionId).toArray();
+  async findByOrder(orderId: string): Promise<InventoryAdjustment[]> {
+    return db.inventoryAdjustments.where("orderId").equals(orderId).toArray();
+  }
+
+  // Only the rows still standing for this order — excludes anything already
+  // cancelled by a previous reversal, and excludes reversal rows themselves
+  // (they never get reversed again). This is what a second edit/delete on
+  // an already-edited order needs to reverse, not the full history.
+  async findActiveByOrder(orderId: string): Promise<InventoryAdjustment[]> {
+    const rows = await this.findByOrder(orderId);
+    return rows.filter((r) => !r.reversed);
   }
 
   async findLastBefore(

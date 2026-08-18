@@ -4,7 +4,8 @@ A small ERP-style system for recording purchase and sales orders, posting
 them through to costed inventory movements, and tracking stock value using
 the **weighted average cost (WAC)** method. Built with Next.js (App
 Router), TypeScript, and Dexie (IndexedDB) for local, offline-first
-persistence.
+persistence, with Redux Toolkit Query as a client-side cache in front of it
+for reads/writes that need to stay in sync across screens.
 
 This project was built as a take-home exercise. It started from a narrower
 brief — a single-product purchase/sales ledger — and was deliberately
@@ -24,10 +25,7 @@ commercial order — nothing is journaled by hand:
         │
         ▼
  Confirm Order (FULFILLED)
-         ──────► Post Transaction
-                              │
-                              ▼
-                     Post Inventory Adjustment(s)  (one per item)
+         ──────► Post Inventory Adjustment(s)  (one per item)
                               │
                               ▼
                      Recalculate weighted-average cost
@@ -37,26 +35,49 @@ commercial order — nothing is journaled by hand:
                      Materialize Stock balance      (per product)
 ```
 
-The whole right-hand side of that diagram — transaction, adjustments,
-recompute, stock update — runs inside a **single atomic IndexedDB
-transaction**. If fulfilling an order would oversell a product (or violate
-any other invariant), the entire operation rolls back: no partial
-transaction, no orphaned adjustment, no stale stock row.
+The whole right-hand side of that diagram — adjustments, recompute, stock
+update — runs inside a **single atomic IndexedDB transaction**. If
+fulfilling an order would oversell a product (or violate any other
+invariant), the entire operation rolls back: no partial write, no orphaned
+adjustment, no stale stock row.
 
 There is deliberately no separate "FULFILLED" order status — an order stays
-`CONFIRMED` after fulfilling, and `transactionId` being set is what marks it
-as posted. An order can only ever post one transaction (a guard rejects
-re-fulfilling), but the order document itself stays editable until it's
-explicitly cancelled — see [Business Rules](#business-rules-implemented)
-below for the trade-off that comes with that.
+`CONFIRMED` after fulfilling, and `fulfilledAt` being set is what marks it
+as posted. The Fulfil action disappears from the UI once that's set, but the
+order document itself always stays editable and deletable — there's no
+terminal status that locks it — see
+[Business Rules](#business-rules-implemented) below for the trade-offs that
+come with that.
 
 ### Why an append-only ledger
 
 `InventoryAdjustment` rows are never edited or deleted once created — the
 recompute engine only ever adds new rows and rewrites their computed
-columns, never removes history. This is what makes "transactions can't be
+columns, never removes history. This is what makes "postings can't be
 rewritten" a structural guarantee instead of a rule someone has to remember
 to enforce.
+
+### Why edits post a reversal instead of rewriting history
+
+Editing a fulfilled order's line items doesn't touch its existing
+`InventoryAdjustment` rows — it posts a reversal that cancels out the old
+posting, then a fresh posting at the new quantities/prices (same mechanism
+`deleteOrder` uses, just followed by a re-post). This mirrors how a real
+accounting system corrects a mistake: a bookkeeper doesn't erase a wrong
+invoice line, they post a reversing entry and a corrected one, so the
+ledger still shows that a correction happened and what it replaced.
+Mutating the original row in place would have been simpler, but it breaks
+the append-only guarantee above — every "fix a typo" edit would silently
+rewrite history instead of leaving a trail.
+
+The one thing this requires that a single mutable row wouldn't: each
+superseded row is marked `reversed: true`
+(`InventoryAdjustment.reversed`), so a _second_ edit on the same order
+only reverses the currently-active posting, not the entire edit history.
+Without that flag, editing an already-edited order would try to reverse
+its own previous reversal-and-repost pair too, compounding into wrong
+numbers with every subsequent edit — a real bug hit during development,
+not a hypothetical, fixed once the flag was added.
 
 ### Why weighted average cost
 
@@ -74,34 +95,35 @@ lot-matching, no FIFO/LIFO queue to maintain.
 
 - **Purchase and sales orders**, each with one or more line items (product,
   quantity, unit price).
-- **Order lifecycle**: `DRAFT → CONFIRMED`, with `CANCELLED` reachable from
-  either state. Fulfilling a `CONFIRMED` order posts a transaction and sets
-  `transactionId`, but does **not** change its status.
-- **Orders are editable/deletable any time they're not cancelled** —
-  including after they've already posted a transaction. That's a deliberate
-  choice, not an oversight: editing a posted order's items does **not**
-  retroactively touch the Transaction/InventoryAdjustment/Stock records
-  already created from it (those stay append-only), so the order and the
-  ledger can end up disagreeing on purpose. The UI surfaces a warning when
-  editing a posted order so this is never a silent trap.
-- **An order can only be fulfilled once.** Re-fulfilling an already-posted
-  order (`transactionId` already set) is rejected — necessary once orders
-  stopped locking on fulfillment, otherwise re-clicking "Fulfil" would mint
-  duplicate transactions.
+- **Order lifecycle**: `DRAFT → CONFIRMED`, full stop — there's no
+  cancelled/terminal status. Fulfilling a `CONFIRMED` order posts its
+  inventory adjustments and sets `fulfilledAt`, but does **not** change its
+  status.
+- **Orders are always editable/deletable** — even after being fulfilled.
+  _Editing_ a posted order's line items reverses the old posting and
+  re-posts at the new quantities/prices (the UI warns about this); the old
+  and new `InventoryAdjustment` rows both stay in the ledger, append-only —
+  nothing is rewritten in place. _Deleting_ a posted order does the same
+  reversal, just without the re-post: the original's stock effect is
+  cancelled out, dated on the original posting's own date, so nothing is
+  left orphaned. Either way, a reversal that would oversell (the stock it
+  added has since been sold on) is rejected and the whole edit/delete rolls
+  back.
+- **An order can only be fulfilled once.** `fulfillOrder` rejects a second
+  call once `fulfilledAt` is set (status alone can't guard this — an order
+  stays `CONFIRMED` after fulfilling) — necessary to stop it from posting
+  duplicate `InventoryAdjustment` rows. The UI also hides the Fulfil action
+  once `fulfilledAt` is set, so this normally isn't user-reachable at all.
 - **One order per calendar date, checked at creation** — not just at
-  fulfillment. Creating a second order on a date another active
-  (non-cancelled) order already occupies is rejected immediately;
-  cancelling an order frees its date back up.
-- **One transaction per calendar date, checked at fulfillment** — a
-  separate check against posted transactions' dates, since an order's
-  fulfillment date can differ from its `orderDate`.
+  fulfillment. Creating a second order on a date another order already
+  occupies is rejected immediately.
 - **Out-of-order (backdated) entries are fully supported and proven.**
   Fulfilling an order dated earlier than existing history triggers a
   forward recompute of every affected inventory adjustment from that date
   onward — including adjustments that were already posted before the
   backdated one existed. Verified end-to-end: posting a purchase between
-  two already-posted transactions changed the cost basis of an
-  already-posted sale that came after it, automatically. See
+  two already-fulfilled orders changed the cost basis of an already-posted
+  sale that came after it, automatically. See
   [Computation Logic](#computation-logic) for the worked numbers.
 - **Insufficient-stock protection**: a sale that would oversell a product at
   any point in its cost history is rejected and the whole fulfillment is
@@ -112,25 +134,24 @@ lot-matching, no FIFO/LIFO queue to maintain.
   stock and cost per product from the ground up; the demo data just happens
   to exercise it with one product (seeded automatically on first run),
   since that was the original scope.
-- **Extension seam for partial fulfillment.** `OrderItem.fulfilledQuantity`
-  and `FulfillOrderInput.items` already support fulfilling less than the
-  full remaining quantity on a line — today `OrderService` explicitly
-  rejects anything but a full fulfillment, so the seam exists without the
-  matching UI/reporting work being half-built.
 - **Search on the Inventory ledger** — filters the full audit trail by
-  product name, transaction number, direction, or date, client-side.
+  product name, order number, direction, or date, client-side.
 
 ---
 
 ## Computation Logic
+
+_This section's prose and worked example were drafted by AI from the actual
+implementation, then reviewed and verified live — see
+[AI Usage Disclosure](#ai-usage-disclosure)._
 
 This is the part of the system doing the actual accounting, so it's worth
 walking through in full rather than leaving it as a black box.
 
 ### The data it operates on
 
-- **`InventoryAdjustment`** — the ledger. One row per product per posted
-  transaction line: `direction` (`IN`/`OUT`), `quantity`, `unitPrice` (what
+- **`InventoryAdjustment`** — the ledger. One row per product per fulfilled
+  order line: `direction` (`IN`/`OUT`), `quantity`, `unitPrice` (what
   was actually paid/charged), plus four fields the engine computes:
   `unitCost`, `totalCost`, `balanceQuantity`, `balanceCost`.
 - **`Stock`** — a materialized cache, one row per product, always just a
@@ -189,13 +210,13 @@ middle of history" logic; recompute always starts from a date and walks
 everything from there to the end, so anything downstream of a newly
 inserted backdated entry gets naturally swept up and recalculated.
 
-### What triggers it — `postAdjustmentsForTransaction`
+### What triggers it — `postAdjustments`
 
 When an order is fulfilled, this runs once per product on the order:
 
 1. Create a draft `InventoryAdjustment` row for the new movement (cost
    fields zeroed — placeholder).
-2. Call `recomputeFrom(productId, transaction.date)`. Because the draft was
+2. Call `recomputeFrom(productId, order.date)`. Because the draft was
    just inserted at that date, this call's "load everything from `fromDate`
    onward" **includes the row just created**, in its correct chronological
    position relative to everything else — not necessarily at the end.
@@ -203,10 +224,10 @@ When an order is fulfilled, this runs once per product on the order:
 4. Take the _last_ row in the (now up-to-date) chain and write it into
    `Stock` as the current balance.
 
-All of this — order status, the Transaction row, the adjustment(s), the
-recompute, the Stock upsert — happens inside one Dexie transaction, so an
-`InsufficientStockError` thrown mid-recompute (a backdated entry that would
-leave a _later_ sale oversold) rolls back the whole fulfillment atomically.
+All of this — order status, the adjustment(s), the recompute, the Stock
+upsert — happens inside one Dexie transaction, so an `InsufficientStockError`
+thrown mid-recompute (a backdated entry that would leave a _later_ sale
+oversold) rolls back the whole fulfillment atomically.
 
 ### Worked example
 
@@ -244,9 +265,11 @@ and service:
 features/
   product/      Master data. Create + activate/deactivate. Never deleted.
   order/        Commercial documents. Orchestrates the whole fulfillment flow.
-  transaction/  Thin financial header, created only by order fulfillment.
   inventory/    The actual costing ledger: WAC engine, recompute, Stock cache.
-lib/            Cross-cutting: validation, domain errors, id sequencing, money rounding.
+lib/
+  store/        Redux store + one shared RTK Query cache (`baseApi`) that
+                 features inject endpoints into.
+  (validation, domain errors, id sequencing, money rounding live here too)
 database/       Single Dexie (IndexedDB) schema definition, seeds a starter product.
 app/            Next.js App Router pages (all client-rendered — this is a
                 local-first, no-backend app).
@@ -255,10 +278,21 @@ app/            Next.js App Router pages (all client-rendered — this is a
 Each feature follows the same shape: `types/` → `repository/` (Dexie access)
 → `services/` (business rules, validation, orchestration) → `hooks/`
 (`dexie-react-hooks` live queries) → `components/`. Dependencies only point
-one way — `order` depends on `product` and `transaction`; `transaction`
-depends on `inventory`; `inventory` depends on `product`; nothing depends on
-`order`. That ordering is what keeps `OrderService.fulfillOrder` able to
-wrap everything in one Dexie transaction without circular imports.
+one way — `order` depends on `product` and `inventory`; `inventory` depends
+on `product`; nothing depends on `order`. That ordering is what keeps
+`OrderService.fulfillOrder` able to wrap everything in one Dexie transaction
+without circular imports.
+
+`inventory`'s reads and `order`'s fulfil action are the one part that
+doesn't go through `hooks/` — they go through `api/` instead (RTK Query
+endpoints injected into `lib/store/baseApi.ts`, still calling the exact
+same services underneath). It's a cache sitting in front of Dexie, not a
+replacement for it: reads are tagged (`Stock`, `InventoryAdjustment`), and
+the fulfil mutation invalidates those tags on success so every screen
+refetches automatically — the same job Dexie's own live-query reactivity
+does for the rest of the app, done declaratively instead. The rest of the
+app (products, order listing) still reads straight off Dexie via
+`dexie-react-hooks`.
 
 **Stock** is a materialized cache, not a source of truth — it's always
 derivable by replaying `InventoryAdjustment` rows for a product, and gets
@@ -304,28 +338,24 @@ delegated:
 **What I did:**
 
 - **Structure** — the feature-sliced folder layout (`product` / `order` /
-  `transaction` / `inventory`), the decision to split the financial
-  `Transaction` from the costing `InventoryAdjustment` ledger rather than
-  conflating them, and the base scaffold the rest was built on.
+  `inventory`) and the base scaffold the rest was built on. An earlier
+  version split a financial `Transaction` record out from the costing
+  `InventoryAdjustment` ledger; that was later simplified away — order
+  fulfillment now posts `InventoryAdjustment` rows directly, keyed by
+  `orderId`.
 - **Layout** — the page set (Dashboard, Products, Orders, Order detail,
   History) and what belongs on each screen are generated using AI;
 - **Direction** — every business-rule fork that mattered was my call, not
   an assumption the AI made silently: multi-product capability, the
   one-per-date rules and where they're checked, the partial-fulfillment
-  seam, dropping the `FULFILLED` status in favor of `transactionId`, and
-  making orders editable until cancelled (including the accuracy trade-off
-  that comes with editing a posted order — I chose the literal reading of
-  that requirement knowing what it costs).
-- **Flow** — specifying that this had to be an order → transaction →
-  inventory adjustment → stock pipeline rather than direct ledger entry,
-  which is what makes this look like a real inventory system instead of a
-  CRUD form over a table.
-- **Computation logic** — specifying weighted-average costing and requiring
-  that out-of-order (backdated) entries automatically recompute every
-  affected transaction, efficiently, rather than accepting a system that
-  only handles chronological entry. That requirement — and catching that an
-  earlier UI bug had silently made it untestable — came from me, not from
-  the AI noticing it was missing.
+  seam, dropping the `FULFILLED` status in favor of `fulfilledAt`, making
+  orders always editable with no cancelled/terminal status, and requiring
+  that editing a posted order's items keep Stock correct by reversing and
+  re-posting rather than silently drifting out of sync.
+- **Flow** — specifying that this had to be an order → inventory adjustment
+  → stock pipeline rather than direct ledger entry, which is what makes
+  this look like a real inventory system instead of a CRUD form over a
+  table.
 
 **What was delegated to AI:**
 
@@ -335,6 +365,10 @@ delegated:
 - This README's prose, drafted from a description of what it needed to
   cover and edited by me before submission.
 - The verification of my workflow.
+- **Computation logic** — specifying weighted-average costing and requiring
+  that out-of-order (backdated) entries automatically recompute every
+  affected posting, efficiently, rather than accepting a system that
+  only handles chronological entry.
 
 I reviewed every generated diff before accepting it, made the calls on
 ambiguous requirements when asked, and made hands-on edits directly in the
@@ -379,24 +413,7 @@ The loop used for every non-trivial change in this project, in order:
 Step 6 is the one I'd flag as most important: an AI-generated change that
 type-checks and builds is not the same as one that's correct. The
 backdated-recompute example in [Computation Logic](#computation-logic)
-isn't a claim taken on faith — it was reproduced live (post three
-transactions, insert a backdated fourth one, confirm the already-posted
-sale's cost basis changed by exactly the expected amount) before being
-written up as a feature.
-
----
-
-## Known Limitations / Natural Next Steps
-
-- **Partial fulfillment** — the data model supports it (see above), the
-  service layer explicitly doesn't yet.
-- **No returns / reversal transactions** — correcting a posted transaction
-  today means the order can be edited, but that edit never touches the
-  already-posted ledger (see Business Rules); a real system would post a
-  return/credit-note transaction instead.
-- **No authentication or multi-user concurrency** — this is a local,
-  single-user IndexedDB app by design (the brief called for local storage).
-- **No automated test suite** — correctness was verified through live
-  browser runs of the golden and failure paths (see workflow above) rather
-  than a committed test file; given more time this would be the first
-  addition.
+isn't a claim taken on faith — it was reproduced live (fulfil three orders,
+insert a backdated fourth one, confirm the already-posted sale's cost basis
+changed by exactly the expected amount) before being written up as a
+feature.

@@ -4,14 +4,14 @@ import { useCallback, useMemo, useState } from "react";
 
 import { fmtDate, fmtMoney, fmtQty } from "@/lib/format";
 import { useAllAdjustments } from "@/features/inventory/hooks/useInventory";
+import { useOrders } from "@/features/order/hooks/useOrders";
 import { useProducts } from "@/features/product/hooks/useProducts";
-import { useTransactions } from "@/features/transaction/hooks/useTransactions";
 
 const COLUMNS = [
   "Date",
   "Product",
   "Direction",
-  "Txn No.",
+  "Order No.",
   "Quantity",
   "Unit Price (RM)",
   "Total Amount (RM)",
@@ -22,26 +22,26 @@ const COLUMNS = [
 ];
 
 export default function HistoryPage() {
-  const adjustments = useAllAdjustments();
+  const {
+    data: adjustments,
+    isLoading: adjustmentsLoading,
+    isError: adjustmentsErrored,
+    error: adjustmentsError,
+  } = useAllAdjustments();
   const products = useProducts();
-  const transactions = useTransactions();
+  const orders = useOrders();
   const [query, setQuery] = useState("");
 
   const productName = useCallback(
-    (productId: string) => products?.find((p) => p.id === productId)?.name ?? productId,
+    (productId: string) =>
+      products?.find((p) => p.id === productId)?.name ?? productId,
     [products],
   );
-  const transactionNo = useCallback(
-    (transactionId: string) =>
-      transactions?.find((t) => t.id === transactionId)?.transactionNo ??
-      transactionId.slice(0, 8),
-    [transactions],
+  const orderNo = useCallback(
+    (orderId: string) =>
+      orders?.find((o) => o.id === orderId)?.orderNo ?? orderId.slice(0, 8),
+    [orders],
   );
-
-  const loaded =
-    adjustments !== undefined &&
-    products !== undefined &&
-    transactions !== undefined;
 
   const filteredAdjustments = useMemo(() => {
     if (!adjustments) return [];
@@ -50,7 +50,7 @@ export default function HistoryPage() {
     return adjustments.filter((a) => {
       const haystack = [
         productName(a.productId),
-        transactionNo(a.transactionId),
+        orderNo(a.orderId),
         a.direction,
         a.date,
       ]
@@ -58,7 +58,7 @@ export default function HistoryPage() {
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [adjustments, query, productName, transactionNo]);
+  }, [adjustments, query, productName, orderNo]);
 
   return (
     <div className="w-full min-h-screen">
@@ -72,16 +72,20 @@ export default function HistoryPage() {
           </div>
           <input
             type="search"
-            placeholder="Search product, txn no., date…"
+            placeholder="Search product, order no., date…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             className="w-full max-w-xs border border-neutral-300 rounded-sm px-3 py-2 text-sm bg-white"
           />
         </div>
 
-        {!loaded ? (
+        {adjustmentsErrored ? (
+          <div className="text-sm px-3 py-2 rounded-sm bg-rose-50 text-rose-700 border border-rose-200">
+            {adjustmentsError?.message ?? "Failed to load inventory history."}
+          </div>
+        ) : adjustmentsLoading ? (
           <div className="text-sm opacity-60 py-8 text-center">Loading…</div>
-        ) : adjustments.length === 0 ? (
+        ) : adjustments?.length === 0 ? (
           <div className="text-sm opacity-60 italic py-12 text-center border border-dashed border-neutral-300 rounded-sm">
             No inventory movements yet. Fulfil an order to post the first one.
           </div>
@@ -121,7 +125,7 @@ export default function HistoryPage() {
                       {a.direction}
                     </td>
                     <td className="px-4 py-2.5 opacity-70">
-                      {transactionNo(a.transactionId)}
+                      {orderNo(a.orderId)}
                     </td>
                     <td className="px-4 py-2.5">{fmtQty(a.quantity)}</td>
                     <td className="px-4 py-2.5">{fmtMoney(a.unitPrice)}</td>

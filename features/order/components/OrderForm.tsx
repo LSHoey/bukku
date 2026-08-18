@@ -32,7 +32,7 @@ export default function OrderForm({
   );
 
   const reset = () => {
-    setOrderDate("");
+    setOrderDate(new Date().toLocaleDateString("en-CA"));
     setCounterpartyName("");
     setLines([]);
   };

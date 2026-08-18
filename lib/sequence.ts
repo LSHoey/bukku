@@ -1,6 +1,6 @@
 import { db } from "@/database";
 
-// Backs every document number (PO/SO/transaction/adjustment ordering) in the
+// Backs every document number (PO/SO/adjustment ordering) in the
 // app. Counters only ever increment, even across cancellations, so numbers
 // are never reused — mirrors real invoice/PO numbering.
 export async function nextSequence(key: string): Promise<number> {

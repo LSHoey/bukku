@@ -1,3 +1,21 @@
+// RTK Query's `.unwrap()` doesn't rethrow the original Error thrown inside
+// queryFn — it throws the plain `{ message }` object the endpoint returned
+// as `{ error }` (see toApiError in lib/store/baseApi.ts). So callers that
+// might be catching either a real Error or an unwrapped RTK Query error need
+// to check for both shapes, not just `instanceof Error`.
+export function errorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error) return err.message;
+  if (
+    typeof err === "object" &&
+    err !== null &&
+    "message" in err &&
+    typeof (err as { message: unknown }).message === "string"
+  ) {
+    return (err as { message: string }).message;
+  }
+  return fallback;
+}
+
 export class ValidationError extends Error {
   constructor(message: string) {
     super(message);
@@ -9,15 +27,6 @@ export class NotFoundError extends Error {
   constructor(entity: string, id: string) {
     super(`${entity} ${id} not found.`);
     this.name = "NotFoundError";
-  }
-}
-
-export class DuplicateDateError extends Error {
-  constructor(date: string, existingLabel: string) {
-    super(
-      `A transaction (${existingLabel}) is already posted on ${date}. Only one transaction is allowed per date.`,
-    );
-    this.name = "DuplicateDateError";
   }
 }
 

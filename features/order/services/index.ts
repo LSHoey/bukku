@@ -1,5 +1,5 @@
+import { inventoryService } from "@/features/inventory/services";
 import { productRepository } from "@/features/product/services";
-import { transactionService } from "@/features/transaction/services";
 import { OrderItemRepository } from "../repository/order-item.repository";
 import { OrderRepository } from "../repository/order.repository";
 import { OrderService } from "./order.service";
@@ -10,7 +10,7 @@ export const orderService = new OrderService(
   orderRepository,
   orderItemRepository,
   productRepository,
-  transactionService,
+  inventoryService,
 );
 
 export { OrderRepository } from "../repository/order.repository";

@@ -8,9 +8,7 @@ import { useProducts } from "@/features/product/hooks/useProducts";
 
 export default function Page() {
   const products = useProducts();
-  const stock = useStockOverview();
-
-  const loaded = products !== undefined && stock !== undefined;
+  const { data: stock, isLoading, isError, error } = useStockOverview();
 
   return (
     <div className="w-full min-h-screen bg-primary">
@@ -41,10 +39,14 @@ export default function Page() {
         <div className="text-[10px] uppercase tracking-widest opacity-60 mb-2">
           Stock overview
         </div>
-        {!loaded ? (
+        {isError ? (
+          <div className="text-sm px-3 py-2 rounded-sm bg-rose-50 text-rose-700 border border-rose-200">
+            {error?.message ?? "Failed to load stock overview."}
+          </div>
+        ) : isLoading ? (
           <div className="text-sm opacity-60 py-8 text-center">Loading…</div>
         ) : (
-          <StockOverview products={products} stock={stock} />
+          <StockOverview products={products ?? []} stock={stock ?? []} />
         )}
       </div>
     </div>

@@ -6,7 +6,6 @@ import type {
 } from "@/features/inventory/types/Inventory";
 import type { Order, OrderItem } from "@/features/order/types/Order";
 import type { Product } from "@/features/product/types/Product";
-import type { Transaction } from "@/features/transaction/types/Transaction";
 
 export interface MetaRow {
   key: string;
@@ -17,7 +16,6 @@ class AppDatabase extends Dexie {
   products!: EntityTable<Product, "id">;
   orders!: EntityTable<Order, "id">;
   orderItems!: EntityTable<OrderItem, "id">;
-  transactions!: EntityTable<Transaction, "id">;
   inventoryAdjustments!: EntityTable<InventoryAdjustment, "id">;
   stock!: EntityTable<Stock, "productId">;
   meta!: EntityTable<MetaRow, "key">;
@@ -31,6 +29,19 @@ class AppDatabase extends Dexie {
       orderItems: "id, orderId, productId",
       transactions: "id, transactionNo, type, orderId, date",
       inventoryAdjustments: "id, productId, transactionId, orderItemId, date",
+      stock: "productId",
+      meta: "key",
+    });
+
+    // Drops the Transaction table entirely — order fulfillment now posts
+    // InventoryAdjustment rows directly, keyed by orderId instead of a
+    // separate transactionId.
+    this.version(2).stores({
+      products: "id, sku, isActive",
+      orders: "id, orderNo, type, status, orderDate, fulfilledAt",
+      orderItems: "id, orderId, productId",
+      transactions: null,
+      inventoryAdjustments: "id, productId, orderId, orderItemId, date",
       stock: "productId",
       meta: "key",
     });

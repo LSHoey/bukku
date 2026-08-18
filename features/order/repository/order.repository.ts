@@ -18,11 +18,8 @@ export class OrderRepository {
     return db.orders.get(id);
   }
 
-  // Cancelled orders don't count as occupying their date — cancelling one
-  // frees the date up for a new order.
   async findActiveByDate(orderDate: string): Promise<Order | undefined> {
-    const rows = await db.orders.where("orderDate").equals(orderDate).toArray();
-    return rows.find((o) => o.status !== "CANCELLED");
+    return db.orders.where("orderDate").equals(orderDate).first();
   }
 
   async findAll(): Promise<Order[]> {
