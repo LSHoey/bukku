@@ -13,7 +13,7 @@ export const orderApi = baseApi.injectEndpoints({
     fulfillOrder: builder.mutation<null, { orderId: string; date: string }>({
       queryFn: async ({ orderId, date }) => {
         try {
-          await orderService.fulfillOrder(orderId, { date });
+          await orderService.fulfillOrder(orderId, date);
           return { data: null };
         } catch (err) {
           return toApiError(err);

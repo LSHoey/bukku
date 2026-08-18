@@ -19,7 +19,6 @@ export default function OrderForm({
   const [orderDate, setOrderDate] = useState(
     new Date().toLocaleDateString("en-CA"),
   );
-  const [counterpartyName, setCounterpartyName] = useState("");
   const [lines, setLines] = useState<DraftLine[]>([]);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -33,7 +32,6 @@ export default function OrderForm({
 
   const reset = () => {
     setOrderDate(new Date().toLocaleDateString("en-CA"));
-    setCounterpartyName("");
     setLines([]);
   };
 
@@ -45,7 +43,6 @@ export default function OrderForm({
       await onCreate({
         type,
         orderDate,
-        counterpartyName,
         items: lines.map((l) => ({
           productId: l.productId,
           quantity: Number(l.quantity),

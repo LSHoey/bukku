@@ -13,7 +13,6 @@ import type { OrderItemRepository } from "../repository/order-item.repository";
 import type {
   CreateOrderInput,
   CreateOrderItemInput,
-  FulfillOrderInput,
   Order,
   OrderItem,
   OrderType,
@@ -231,11 +230,8 @@ export class OrderService {
    * Dexie write, so a fulfillment that would oversell a product never
    * partially commits.
    */
-  async fulfillOrder(
-    orderId: string,
-    input: FulfillOrderInput,
-  ): Promise<Order> {
-    assertValidDate(input.date);
+  async fulfillOrder(orderId: string, date: string): Promise<Order> {
+    assertValidDate(date);
 
     return db.transaction(
       "rw",
@@ -268,7 +264,7 @@ export class OrderService {
         const items = await this.orderItemRepository.findByOrder(orderId);
 
         await this.inventoryService.postAdjustments(
-          { id: order.id, type: order.type, date: input.date },
+          { id: order.id, type: order.type, date },
           items.map((item) => ({
             orderItemId: item.id,
             productId: item.productId,
@@ -281,7 +277,7 @@ export class OrderService {
 
         const updatedOrder: Order = {
           ...order,
-          fulfilledAt: input.date,
+          fulfilledAt: date,
           updatedAt: now,
         };
         await this.orderRepository.update(updatedOrder);

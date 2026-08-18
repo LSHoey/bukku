@@ -34,22 +34,10 @@ export interface CreateOrderItemInput {
 export interface CreateOrderInput {
   type: OrderType;
   orderDate: string;
-  counterpartyName?: string;
   items: CreateOrderItemInput[];
 }
 
 export interface UpdateOrderInput {
   orderDate?: string;
-  counterpartyName?: string;
   items?: CreateOrderItemInput[];
-}
-
-export interface FulfillOrderItemInput {
-  orderItemId: string;
-  quantity?: number;
-}
-
-export interface FulfillOrderInput {
-  date: string;
-  items?: FulfillOrderItemInput[];
 }

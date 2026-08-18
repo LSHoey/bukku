@@ -8,7 +8,6 @@ export interface Product {
   updatedAt: string;
 }
 
-// Currently not in-used
 export interface CreateProductInput {
   sku: string;
   name: string;
